@@ -1,0 +1,2 @@
+This is a sample knowledge base document for the voice RAG agent.
+It can be used to test ingestion and retrieval workflows.

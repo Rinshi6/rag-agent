@@ -1,0 +1,34 @@
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+from pydantic import BaseModel, Field
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
+load_dotenv(ROOT_DIR / ".env")
+
+
+class Settings(BaseModel):
+    app_env: str = Field(default_factory=lambda: os.getenv("APP_ENV", "dev"))
+    app_name: str = Field(default_factory=lambda: os.getenv("APP_NAME", "voice-rag-agent"))
+    debug: bool = Field(default_factory=lambda: os.getenv("DEBUG", "true").lower() == "true")
+
+    stt_provider: str = Field(default_factory=lambda: os.getenv("STT_PROVIDER", "faster_whisper"))
+    tts_provider: str = Field(default_factory=lambda: os.getenv("TTS_PROVIDER", "piper"))
+    embedding_provider: str = Field(default_factory=lambda: os.getenv("EMBEDDING_PROVIDER", "sentence_transformers"))
+    embedding_dimension: int = Field(default_factory=lambda: int(os.getenv("EMBEDDING_DIMENSION", "384")))
+    llm_provider: str = Field(default_factory=lambda: os.getenv("LLM_PROVIDER", "openai"))
+    openai_api_key: str = Field(default_factory=lambda: os.getenv("OPENAI_API_KEY", ""))
+    openai_model: str = Field(default_factory=lambda: os.getenv("OPENAI_MODEL", "gpt-4o-mini"))
+
+    mlflow_tracking_uri: str = Field(default_factory=lambda: os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlruns"))
+    mlflow_experiment_name: str = Field(default_factory=lambda: os.getenv("MLFLOW_EXPERIMENT_NAME", "voice-rag-agent"))
+
+    postgres_host: str = Field(default_factory=lambda: os.getenv("POSTGRES_HOST", "localhost"))
+    postgres_port: int = Field(default_factory=lambda: int(os.getenv("POSTGRES_PORT", "5432")))
+    postgres_db: str = Field(default_factory=lambda: os.getenv("POSTGRES_DB", "voice_rag"))
+    postgres_user: str = Field(default_factory=lambda: os.getenv("POSTGRES_USER", "postgres"))
+    postgres_password: str = Field(default_factory=lambda: os.getenv("POSTGRES_PASSWORD", "postgres"))
+
+
+settings = Settings()

@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.sqlite3
+.env
+.venv/
+venv/
+.mlflow/
+.agents
+mlflow.db
+mlflow_artifacts
+mlruns
+plan-voice*
