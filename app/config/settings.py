@@ -42,6 +42,7 @@ class Settings(BaseModel):
     postgres_db: str = Field(default_factory=lambda: os.getenv("POSTGRES_DB", "voice_rag"))
     postgres_user: str = Field(default_factory=lambda: os.getenv("POSTGRES_USER", "postgres"))
     postgres_password: str = Field(default_factory=lambda: os.getenv("POSTGRES_PASSWORD", "postgres"))
+    database_url: str = Field(default_factory=lambda: os.getenv("DATABASE_URL", "postgresql://postgres:admin123@localhost:5432/voice_rag"))
 
 
 settings = Settings()

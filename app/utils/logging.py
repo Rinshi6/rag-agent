@@ -3,13 +3,11 @@ from __future__ import annotations
 import logging
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
-from datetime import datetime
 
 from app.config.settings import settings
 
 
 def _default_log_dir() -> Path:
-    # Logs folder at repo root
     return Path(__file__).resolve().parents[2] / "logs"
 
 
@@ -17,7 +15,7 @@ def setup_logging() -> None:
     """Configure app-wide logging.
 
     - Always logs to console.
-    - Optionally logs to daily rotating file: logs/YYYY-MM-DD.log
+    - Logs to daily rotating file using custom naming: logs/DDmonYYYY.log
     """
     log_dir = Path(getattr(settings, "log_dir", str(_default_log_dir())))
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -37,37 +35,45 @@ def setup_logging() -> None:
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 
+    # Console Handler
     console = logging.StreamHandler()
     console.setLevel(level)
     console.setFormatter(formatter)
     root_logger.addHandler(console)
 
-    # Daily log files: logs/28june2026.log
-    # Filename format requested by user: DDMonYYYY (e.g., 28june2026)
-    when = "midnight"
-    interval = 1
-    backup_count = 14
-
-    def _suffix(_time: float | None = None) -> str:
-        # Use local time
-        d = datetime.fromtimestamp(_time) if _time is not None else datetime.now()
-        return d.strftime("%d%b%Y").lower()
-
-    file_path_template = str(log_dir / "{date}.log")
+    # Base configuration for rotating file handler
+    # Use a fixed base name so the handler can track state across days
+    base_log_file = log_dir / "active.log"
 
     file_handler = TimedRotatingFileHandler(
-        filename=file_path_template.format(date=_suffix()),
-        when=when,
-        interval=interval,
-        backupCount=backup_count,
+        filename=str(base_log_file),
+        when="midnight",
+        interval=1,
+        backupCount=14,
         encoding="utf-8",
         utc=False,
     )
 
-    # Ensure we overwrite the naming pattern at rollover time
-    # (TimedRotatingFileHandler uses suffix like .YYYY-MM-DD by default;
-    # we accept default rollover naming but keep template as daily files).
+    # Custom namer function to format rotated files as DDmonYYYY.log
+    def custom_namer(default_name: str) -> str:
+        # default_name looks like: /path/to/logs/active.log.YYYY-MM-DD
+        path = Path(default_name)
+        
+        # Extract the date suffix appended by the handler (last 10 chars)
+        date_part = path.suffix[1:]  # removes the dot, leaves "YYYY-MM-DD"
+        
+        try:
+            # Parse the standard handler suffix and format to DDmonYYYY
+            from datetime import datetime
+            dt = datetime.strptime(date_part, "%Y-%m-%d")
+            new_filename = f"{dt.strftime('%d%b%Y').lower()}.log"
+            return str(path.parent / new_filename)
+        except ValueError:
+            # Fallback if the suffix doesn't match expected rotation format
+            return default_name
+
+    # Apply the custom namer logic
+    file_handler.namer = custom_namer
     file_handler.setLevel(level)
     file_handler.setFormatter(formatter)
     root_logger.addHandler(file_handler)
-
