@@ -18,9 +18,17 @@ if "auto_play_reply" not in st.session_state:
     st.session_state.auto_play_reply = False
 if "show_reply_player" not in st.session_state:
     st.session_state.show_reply_player = False
+if "chat_history" not in st.session_state:
+    st.session_state.chat_history = []
+if "session_id" not in st.session_state:
+    st.session_state.session_id = ""
+if "saved_sessions" not in st.session_state:
+    st.session_state.saved_sessions = []
 
 
-def call_backend(path: str, payload: dict | None = None, timeout: int = 10):
+
+
+def call_backend(path: str, payload: dict | None = None, timeout: int = 60):
     try:
         if payload is None:
             response = requests.get(f"{API_BASE}{path}", timeout=timeout)
@@ -62,6 +70,31 @@ with st.sidebar:
     st.caption("Record a voice question, edit the transcript, and send it.")
     st.checkbox("Auto-play assistant reply audio", key="auto_play_reply")
 
+    st.divider()
+    st.subheader("Sessions")
+
+    if st.button("Refresh sessions"):
+        st.session_state.saved_sessions = []
+
+    # Load sessions once per page load (cheap) 
+    if not st.session_state.saved_sessions:
+        data = call_backend("/sessions")
+        if data is not None:
+            st.session_state.saved_sessions = data
+
+    if st.session_state.saved_sessions:
+        session_ids = [s.get("session_id") for s in st.session_state.saved_sessions if s.get("session_id")]
+        selected = st.selectbox("Continue a session", options=[""] + session_ids, index=0)
+        if selected != st.session_state.session_id:
+            st.session_state.session_id = selected
+            st.session_state.chat_history = []
+            if selected:
+                session_data = call_backend(f"/sessions/{selected}")
+                if session_data:
+                    # server returns history as list of {role, content}
+                    st.session_state.chat_history = session_data.get("history", [])
+
+
 col1, col2 = st.columns(2)
 with col1:
     if st.button("Start recording voice"):
@@ -88,13 +121,24 @@ if voice_bytes is not None:
 st.text_area("Edit your message", key="draft_message")
 
 if st.button("Send"):
-    payload = {"message": st.session_state.draft_message, "history": []}
-    response = requests.post(f"{API_BASE}/chat", json=payload, timeout=10)
+    payload = {
+        "message": st.session_state.draft_message,
+        "session_id": st.session_state.session_id or None,
+        "history": st.session_state.chat_history,
+    }
+
+    response = requests.post(f"{API_BASE}/chat", json=payload, timeout=60)
+
     if response.ok:
         data = response.json()
         st.subheader("Assistant response")
         st.write(data["answer"])
         st.caption(f"Sources: {', '.join(data.get('sources', [])) or 'none'}")
+
+        # Mirror conversation state for server-side history usage
+        st.session_state.chat_history.append({"role": "user", "content": st.session_state.draft_message})
+        st.session_state.chat_history.append({"role": "assistant", "content": data["answer"]})
+
 
         audio_bytes, audio_format = synthesize_audio(data["answer"], audio_format="mp3")
         st.session_state.reply_audio = audio_bytes
@@ -120,7 +164,7 @@ if st.button("Transcribe sample audio"):
     sample_audio = b"stub-audio-bytes"
     encoded = base64.b64encode(sample_audio).decode("utf-8")
     payload = {"audio_base64": encoded, "format": "wav"}
-    response = requests.post(f"{API_BASE}/transcribe", json=payload, timeout=10)
+    response = requests.post(f"{API_BASE}/transcribe", json=payload, timeout=60)
     if response.ok:
         st.write(response.json())
     else:
@@ -128,7 +172,7 @@ if st.button("Transcribe sample audio"):
 
 if st.button("Synthesize sample speech"):
     payload = {"text": "Hello from the modular voice RAG agent", "format": "mp3"}
-    response = requests.post(f"{API_BASE}/synthesize", json=payload, timeout=10)
+    response = requests.post(f"{API_BASE}/synthesize", json=payload, timeout=60)
     if response.ok:
         st.write(response.json())
     else:

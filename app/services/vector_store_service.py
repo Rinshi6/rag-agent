@@ -13,12 +13,17 @@ class VectorStoreService:
         self.connection_string = connection_string
 
     def check_connection(self) -> bool:
+        import logging
+
+        logger = logging.getLogger(__name__)
         try:
             with SessionLocal() as session:
                 session.execute(text("SELECT 1"))
             return True
         except Exception:
+            logger.exception("VectorStoreService.check_connection failed")
             return False
+
 
     def ensure_database_exists(self) -> None:
         maintenance_url = URL.create(

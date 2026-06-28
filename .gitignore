@@ -10,3 +10,4 @@ mlflow.db
 mlflow_artifacts
 mlruns
 plan-voice*
+logs/
