@@ -235,18 +235,17 @@ def build_graph():
     workflow.add_edge("retrieve", "generate")
     workflow.add_edge("generate", END)
 
-    postgres_conn_str = (
-        f"postgresql://{settings.postgres_user}:{settings.postgres_password}@{settings.postgres_host}:{settings.postgres_port}/{settings.postgres_db}"
-    )
+    postgres_conn_str = settings.database_url
 
     
-    conn = connect(
+    pool = ConnectionPool(
         postgres_conn_str,
-        autocommit=True,
-        row_factory=dict_row,
+        max_size=10,
+        kwargs={"autocommit": True, "row_factory": dict_row},
     )
 
-    checkpointer = PostgresSaver(conn)
+
+    checkpointer = PostgresSaver(pool)
     checkpointer.setup()
 
     return workflow.compile(checkpointer=checkpointer)

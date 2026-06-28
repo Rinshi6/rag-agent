@@ -11,4 +11,11 @@ langgraph>=0.2.0
 pgvector>=0.4.0
 langgraph-checkpoint
 langchain
-
+langchain-openai
+langchain-community
+langchain_postgres
+sounddevice>=0.4
+webrtcvad>=2.0.10
+faster-whisper>=1.0
+edge-tts>=6.1
+sounddevice

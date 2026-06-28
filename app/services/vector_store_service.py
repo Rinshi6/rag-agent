@@ -1,21 +1,43 @@
+import logging
 from typing import List, Dict, Any
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
+from langchain_core.documents import Document
+from langchain_postgres import PGVector
 
 from app.config.settings import settings
-from app.db.base import SessionLocal
-from app.db.models import DocumentChunk
+from app.db.base import SessionLocal, engine
+
+
+logger = logging.getLogger(__name__)
 
 
 class VectorStoreService:
     def __init__(self, connection_string: str | None = None):
-        self.connection_string = connection_string
+        # Explicitly build a synchronous connection string for LangChain
+        if connection_string:
+            self.connection_string = connection_string
+        else:
+            self.connection_string = f"postgresql+psycopg2://{settings.postgres_user}:{settings.postgres_password}@{settings.postgres_host}:{settings.postgres_port}/{settings.postgres_db}"
+        
+        self.collection_name = "knowledge_base_embeddings"
+        
+        # Ensure the database and extensions exist BEFORE LangChain initializes
+        self.ensure_database_exists()
+        
+        with create_engine(self.connection_string.replace("+psycopg2", "")).begin() as conn:
+            conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+
+        self.vector_store = PGVector(
+            embeddings=None,  
+            collection_name=self.collection_name,
+            connection=self.connection_string,
+            use_jsonb=True,
+        )
+
 
     def check_connection(self) -> bool:
-        import logging
-
-        logger = logging.getLogger(__name__)
         try:
             with SessionLocal() as session:
                 session.execute(text("SELECT 1"))
@@ -24,8 +46,8 @@ class VectorStoreService:
             logger.exception("VectorStoreService.check_connection failed")
             return False
 
-
     def ensure_database_exists(self) -> None:
+        """Maintains your autocommit database initialization routine."""
         maintenance_url = URL.create(
             "postgresql",
             username=settings.postgres_user,
@@ -46,37 +68,60 @@ class VectorStoreService:
                 conn.execute(text(f"CREATE DATABASE {database_name}"))
 
     def create_tables(self) -> None:
-        from app.db.base import Base, engine
-
+        """Safely provisions extensions and registers standard LangChain vector schemas."""
         self.ensure_database_exists()
+        
+        # 1. Initialize pgvector extension safely inside your core engine
         with engine.begin() as conn:
             conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+            
+        # 2. Instruct LangChain to instantiate its internal operational tables
+        # (This generates langchain_pg_collection and langchain_pg_embedding schemas)
+        self.vector_store.create_tables_if_not_exists()
+        
+        # 3. Maintain execution for any other application-level tables you define
+        from app.db.base import Base
         Base.metadata.create_all(bind=engine)
 
     def upsert(self, chunks: List[Dict[str, Any]]) -> None:
-        with SessionLocal() as session:
-            for chunk in chunks:
-                session.add(DocumentChunk(content=chunk.get("content"), source=chunk.get("source"), embedding=chunk.get("embedding")))
-            session.commit()
+        """Accepts pre-computed vectors and uploads them using LangChain's safe batch injection."""
+        documents: List[Document] = []
+        embeddings: List[List[float]] = []
+        
+        for chunk in chunks:
+            embedding = chunk.get("embedding")
+            if not embedding or len(embedding) != settings.embedding_dimension:
+                raise ValueError(f"Embedding dimension must be {settings.embedding_dimension}")
+                
+            # Build LangChain records
+            documents.append(
+                Document(
+                    page_content=chunk.get("content", ""),
+                    metadata={"source": chunk.get("source")}
+                )
+            )
+            embeddings.append(embedding)
 
-    def _format_vector(self, embedding: List[float]) -> str:
-        if len(embedding) != settings.embedding_dimension:
-            raise ValueError(f"Embedding dimension must be {settings.embedding_dimension}, got {len(embedding)}")
-        return f"[{','.join(str(float(value)) for value in embedding)}]"
+        if documents:
+            # LangChain handles formatting arrays into the postgres vector type safely
+            self.vector_store.add_documents(documents=documents, embeddings=embeddings)
 
     def similarity_search(self, query_embedding: List[float], top_k: int = 3) -> List[Dict[str, Any]]:
-        formatted_embedding = self._format_vector(query_embedding)
-        with SessionLocal() as session:
-            rows = session.execute(
-                text(
-                    """
-                    SELECT content, source
-                    FROM document_chunks
-                    WHERE embedding IS NOT NULL
-                    ORDER BY embedding <-> CAST(:embedding AS vector)
-                    LIMIT :top_k
-                    """
-                ),
-                {"embedding": formatted_embedding, "top_k": top_k},
-            ).fetchall()
-            return [{"content": row[0], "source": row[1]} for row in rows]
+        """Executes vector distance operators natively without raw SQL string formatting."""
+        if len(query_embedding) != settings.embedding_dimension:
+            raise ValueError(f"Embedding dimension must be {settings.embedding_dimension}")
+
+        # LangChain queries pgvector directly using the cosine distance operator (<->)
+        results = self.vector_store.similarity_search_with_score_by_vector(
+            embedding=query_embedding, 
+            k=top_k
+        )
+        
+        # Map fields seamlessly to your established structural schema
+        return [
+            {
+                "content": doc.page_content, 
+                "source": doc.metadata.get("source")
+            } 
+            for doc, score in results
+        ]

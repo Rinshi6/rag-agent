@@ -1,35 +1,81 @@
+"""Text-to-Speech abstraction layer."""
+
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
+import logging
+from app.utils.logging import setup_logging
+setup_logging()
+logger = logging.getLogger(__name__)
 
-from app.config.settings import settings
 
-
-class TTSService(ABC):
-    name: str = "base"
+class TTSProvider(ABC):
+    """Abstract base class for text-to-speech providers."""
 
     @abstractmethod
-    def synthesize(self, text: str) -> bytes:
-        raise NotImplementedError
+    async def synthesize(self, text: str) -> bytes:
+        """Synthesize text to audio.
+
+        Args:
+            text: Text to convert to speech.
+
+        Returns:
+            Raw audio bytes (16-bit PCM).
+        """
 
 
-class PiperTTS(TTSService):
-    name = "piper"
+class EdgeTTS(TTSProvider):
+    """Free TTS using Microsoft Edge's TTS service (no API key needed)."""
 
-    def __init__(self, api_key: str | None = None, model: str = "gpt-4o-mini-tts"):
-        self.api_key = api_key or settings.openai_api_key
-        self.model = model
-
-    def synthesize(self, text: str) -> bytes:
-        if not self.api_key:
-            return b"stub-audio-bytes"
+    def __init__(self, voice: str = "en-US-AriaNeural") -> None:
         try:
-            from openai import OpenAI
+            import edge_tts
+        except ImportError:
+            raise ImportError("Install edge-tts: pip install voice-optimized-rag[voice]")
+        self._voice = voice
 
-            client = OpenAI(api_key=self.api_key)
-            response = client.audio.speech.create(
-                model=self.model,
-                voice="alloy",
-                input=text,
-            )
-            return response.content
-        except Exception:
-            return b"stub-audio-bytes"
+    async def synthesize(self, text: str) -> bytes:
+        import edge_tts
+        import io
+
+        communicate = edge_tts.Communicate(text, self._voice)
+        audio_chunks: list[bytes] = []
+        async for chunk in communicate.stream():
+            if chunk["type"] == "audio":
+                audio_chunks.append(chunk["data"])
+        return b"".join(audio_chunks)
+
+
+class OpenAITTS(TTSProvider):
+    """TTS using OpenAI's API."""
+
+    def __init__(self, api_key: str, voice: str = "alloy", model: str = "tts-1") -> None:
+        try:
+            from openai import AsyncOpenAI
+        except ImportError:
+            raise ImportError("Install openai: pip install voice-optimized-rag[openai]")
+        self._client = AsyncOpenAI(api_key=api_key)
+        self._voice = voice
+        self._model = model
+
+    async def synthesize(self, text: str) -> bytes:
+        response = await self._client.audio.speech.create(
+            model=self._model,
+            voice=self._voice,
+            input=text,
+            response_format="pcm",
+        )
+        return response.content
+
+
+def create_tts(provider: str, **kwargs) -> TTSProvider:
+    """Factory function to create a TTS provider."""
+    if provider == "edge":
+        return EdgeTTS(voice=kwargs.get("voice", "en-US-AriaNeural"))
+    elif provider == "openai":
+        return OpenAITTS(
+            api_key=kwargs["api_key"],
+            voice=kwargs.get("voice", "alloy"),
+        )
+    else:
+        raise ValueError(f"Unknown TTS provider: {provider}")

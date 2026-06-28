@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from pathlib import Path
-
-from langchain_core.prompts import ChatPromptTemplate
+# Import load_prompt to handle YAML configurations natively
+from langchain_core.prompts import ChatPromptTemplate, load_prompt
 
 
 class PromptService:
@@ -10,21 +10,14 @@ class PromptService:
         self.prompts_dir = Path(prompts_dir or "prompts")
         self.prompts_dir.mkdir(parents=True, exist_ok=True)
 
-    def get_prompt(self, name: str) -> ChatPromptTemplate:
-        """Return a LangChain ChatPromptTemplate.
-
-        Current repo uses a single text file for the chat prompt.
-        We wrap it into a ChatPromptTemplate with one human message.
-        """
-        path = self.prompts_dir / f"{name}.txt"
-        if path.exists():
-            template_text = path.read_text(encoding="utf-8")
-        else:
-            template_text = f"Prompt template for {name}"
-
-        # Wrap the existing template text into LangChain's chat prompt.
-        # The text itself should include {history}, {context}, {sources}, {question}.
-        return ChatPromptTemplate.from_messages([
-            ("human", template_text),
-        ])
-
+    def get_prompt(self, name: str = "voice_rag") -> ChatPromptTemplate:
+        """Return a LangChain ChatPromptTemplate loaded from a YAML configuration."""
+        # 1. Target the specific YAML file
+        yaml_path = self.prompts_dir / f"{name}.yaml"
+        
+        # 2. Load the file using LangChain's built-in utility if it exists
+        if yaml_path.exists():
+            return load_prompt(yaml_path)
+            
+        # 3. Fallback message if the configuration file is missing
+        raise FileNotFoundError(f"Prompt configuration file not found at {yaml_path}")

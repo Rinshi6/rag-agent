@@ -18,8 +18,8 @@ from app.services.llm_service import LLMService
 from app.services.mlflow_service import MLflowService
 from app.services.prompt_service import PromptService
 from app.services.retrieval_service import RetrievalService
-from app.services.stt_service import FasterWhisperSTT
-from app.services.tts_service import PiperTTS
+from app.services.stt_service import create_stt
+from app.services.tts_service import EdgeTTS
 from app.services.vector_store_service import VectorStoreService
 from app.schemas.session import SessionLoadResponse, SessionListItem
 from fastapi import HTTPException
@@ -41,9 +41,6 @@ mlflow.langchain.autolog()
 setup_logging()
 
 app = FastAPI(title=settings.app_name)
-
-stt_service = FasterWhisperSTT()
-tts_service = PiperTTS()
 
 retrieval_service = RetrievalService()
 mlflow_service = MLflowService()
@@ -106,18 +103,19 @@ def chat(request: ChatRequest):
         )
 
 @app.post("/transcribe", response_model=TranscribeResponse)
-def transcribe(request: TranscribeRequest):
+async def transcribe(request: TranscribeRequest):
     audio_bytes = base64.b64decode(request.audio_base64)
-    text = stt_service.transcribe(audio_bytes)
-    return TranscribeResponse(text=text, provider=stt_service.name)
+    text = await create_stt("whisper").transcribe(audio_bytes)
+    return TranscribeResponse(text=text, provider="whisper")
 
 
 @app.post("/synthesize", response_model=SynthesizeResponse)
-def synthesize(request: SynthesizeRequest):
-    audio_bytes = tts_service.synthesize(request.text)
+async def synthesize(request: SynthesizeRequest):
+    tts = EdgeTTS()
+    audio_bytes =await tts.synthesize(request.text)
     return SynthesizeResponse(
-        audio_base64=base64.b64encode(audio_bytes).decode("utf-8"),
-        provider=tts_service.name,
+        audio_base64= base64.b64encode(audio_bytes).decode("utf-8"),
+        provider="edge-tts",
         format=request.format,
     )
 
