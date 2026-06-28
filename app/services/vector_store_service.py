@@ -4,6 +4,7 @@ from typing import List, Dict, Any
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 from langchain_core.documents import Document
+from langchain_core.embeddings import Embeddings  # Added to create dummy interface
 from langchain_postgres import PGVector
 
 from app.config.settings import settings
@@ -11,6 +12,19 @@ from app.db.base import SessionLocal, engine
 
 
 logger = logging.getLogger(__name__)
+
+
+class PreComputedEmbeddings(Embeddings):
+    """Dummy embedding class to satisfy LangChain's internal validation.
+    Used because vectors are generated upstream and passed directly.
+    """
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        # This will not be called because we pass pre-computed vectors to add_documents
+        return []
+
+    def embed_query(self, text: str) -> List[float]:
+        # This will not be called because we pass query vectors to search functions
+        return []
 
 
 class VectorStoreService:
@@ -29,13 +43,13 @@ class VectorStoreService:
         with create_engine(self.connection_string.replace("+psycopg2", "")).begin() as conn:
             conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
 
+        # Satisfy internal framework requirements using the dummy instance
         self.vector_store = PGVector(
-            embeddings=None,  
+            embeddings=PreComputedEmbeddings(),  
             collection_name=self.collection_name,
             connection=self.connection_string,
             use_jsonb=True,
         )
-
 
     def check_connection(self) -> bool:
         try:
@@ -85,7 +99,9 @@ class VectorStoreService:
 
     def upsert(self, chunks: List[Dict[str, Any]]) -> None:
         """Accepts pre-computed vectors and uploads them using LangChain's safe batch injection."""
-        documents: List[Document] = []
+        # We only need page content texts and their metadata dictionaries
+        texts: List[str] = []
+        metadatas: List[Dict[str, Any]] = []
         embeddings: List[List[float]] = []
         
         for chunk in chunks:
@@ -93,18 +109,18 @@ class VectorStoreService:
             if not embedding or len(embedding) != settings.embedding_dimension:
                 raise ValueError(f"Embedding dimension must be {settings.embedding_dimension}")
                 
-            # Build LangChain records
-            documents.append(
-                Document(
-                    page_content=chunk.get("content", ""),
-                    metadata={"source": chunk.get("source")}
-                )
-            )
+            texts.append(chunk.get("content", ""))
+            metadatas.append({"source": chunk.get("source")})
             embeddings.append(embedding)
 
-        if documents:
-            # LangChain handles formatting arrays into the postgres vector type safely
-            self.vector_store.add_documents(documents=documents, embeddings=embeddings)
+        if texts:
+            # FIX: Call add_embeddings directly to bypass LangChain's kwargs naming conflict
+            self.vector_store.add_embeddings(
+                texts=texts,
+                embeddings=embeddings,
+                metadatas=metadatas
+            )
+
 
     def similarity_search(self, query_embedding: List[float], top_k: int = 3) -> List[Dict[str, Any]]:
         """Executes vector distance operators natively without raw SQL string formatting."""

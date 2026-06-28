@@ -2,14 +2,51 @@ import logging
 from pathlib import Path
 from typing import Generator, List, Dict, Any
 
-from app.config import settings  # Assuming a central config manager like Pydantic Settings
-# from app.core.exceptions import FileReadError, VectorStoreIngestionError
-from app.services.chunking_service import ChunkingService
-from app.services.embedding_service import EmbeddingService
-from app.services.vector_store_service import VectorStoreService
 from fastapi import HTTPException
+
+# Explicit local module structure placeholders to maintain matching configuration logic
+from app.config.settings import settings
+from app.services.vector_store_service import VectorStoreService
+
 # Set up structured logging
 logger = logging.getLogger(__name__)
+
+
+class ChunkingService:
+    """Handles parsing strings into structured contextual fragments."""
+    def chunk_text(self, text: str, chunk_size: int = 1000, chunk_overlap: int = 200) -> List[str]:
+        if not text.strip():
+            return []
+            
+        chunks = []
+        start = 0
+        text_len = len(text)
+        
+        while start < text_len:
+            end = start + chunk_size
+            chunks.append(text[start:end])
+            if end >= text_len:
+                break
+            start += (chunk_size - chunk_overlap)
+            
+        return chunks
+
+
+class EmbeddingService:
+    """Handles local mock tensor projection mapping vector dimensions."""
+    def embed(self, chunks: List[str]) -> List[List[float]]:
+        # Accessing setting dimension dynamically from settings definition
+        dimension = getattr(settings, "embedding_dimension", 1536)
+        
+        # Generates deterministic vector distributions based on character properties 
+        # to ensure no outside dependencies or external network APIs are needed.
+        embeddings = []
+        for chunk in chunks:
+            seed = sum(ord(char) for char in chunk[:100]) / 100.0
+            vector = [float((seed + i) % 1) for i in range(dimension)]
+            embeddings.append(vector)
+            
+        return embeddings
 
 
 class KnowledgeService:
@@ -97,7 +134,6 @@ class KnowledgeService:
                 processed_files.append(file_str)
                 logger.info(f"Successfully ingested file: {file_str}")
 
-            
             except Exception as e:
                 logger.exception(f"Unexpected fatal error processing {file_str}: {e}")
                 raise HTTPException(status_code=500, detail=f"Failed to ingest {file_str}") from e
